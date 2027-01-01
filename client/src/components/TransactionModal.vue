@@ -1,6 +1,6 @@
 <script setup>
 import { reactive, computed } from 'vue';
-import { X, Home, ShoppingCart, Coffee } from '@lucide/vue';
+import { X, Home, ShoppingCart, Coffee, Repeat } from '@lucide/vue';
 import { useFinanceStore } from '../stores/finance.js';
 import { today, formatCurrency } from '../utils/format.js';
 
@@ -22,6 +22,11 @@ const form = reactive({
   category: props.tx?.type === 'expense' ? props.tx.category : 'fixed',
   tagId: props.tx?.tagId ?? '',
   date: props.tx?.date ?? today(),
+  recurring: false,
+  endDate: '',
+  // Al editar un movimiento de una serie recurrente
+  seriesEnd: props.tx?.recurringEnd ?? '',
+  applyFuture: false,
   // Solo grupo
   paidBy: props.tx?.paidBy ?? store.me?.id,
   splitMode: wasEqual ? 'equal' : 'custom',
@@ -53,6 +58,19 @@ async function submit() {
     date: form.date,
     tagId: form.type === 'expense' && form.tagId ? form.tagId : null,
   };
+  if (form.id && props.tx?.recurringId) {
+    const changes = {};
+    if (form.seriesEnd && form.seriesEnd !== props.tx.recurringEnd) changes.endDate = form.seriesEnd;
+    if (form.applyFuture) {
+      changes.amount = Number(form.amount);
+      if (store.isGroup) changes.split = buildSplit();
+    }
+    if (Object.keys(changes).length) payload.series = { id: props.tx.recurringId, changes };
+  }
+  if (form.recurring) {
+    if (!form.endDate || form.endDate < form.date) return store.notify('La fecha de fin no puede ser anterior a la de inicio');
+    Object.assign(payload, { recurring: true, endDate: form.endDate });
+  }
   if (store.isGroup) {
     if (form.splitMode === 'equal' && !form.equalMembers.length) return store.notify('Elige entre quién se reparte');
     if (form.splitMode === 'custom' && customDiff.value !== 0) return store.notify('Las partes deben sumar el importe total');
@@ -175,9 +193,34 @@ async function submit() {
         </template>
 
         <div>
-          <label for="tx-date" class="text-[11px] font-bold text-slate-400 uppercase tracking-wide">Fecha</label>
+          <label for="tx-date" class="text-[11px] font-bold text-slate-400 uppercase tracking-wide">{{ form.recurring ? 'Fecha de inicio' : 'Fecha' }}</label>
           <input id="tx-date" v-model="form.date" type="date" required class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-semibold text-slate-800 mt-1" />
         </div>
+
+        <div v-if="form.id && tx?.recurringId" class="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 space-y-2.5">
+          <p class="flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 uppercase tracking-wide"><Repeat class="w-3.5 h-3.5" /> Serie recurrente</p>
+          <div>
+            <label for="tx-series-end" class="text-[11px] font-bold text-slate-400 uppercase tracking-wide">Fecha de fin de la serie</label>
+            <input id="tx-series-end" v-model="form.seriesEnd" type="date" required class="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs font-semibold text-slate-800 mt-1" />
+          </div>
+          <label class="flex items-start gap-2.5 text-xs font-semibold text-slate-800 cursor-pointer">
+            <input v-model="form.applyFuture" type="checkbox" class="accent-emerald-600 w-4 h-4 mt-0.5" />
+            <span>Aplicar este importe a los próximos meses<span class="block text-[11px] font-normal text-slate-500">Los meses ya pasados no cambian.</span></span>
+          </label>
+        </div>
+
+        <template v-if="!form.id">
+          <label class="flex items-center gap-2.5 bg-slate-50 rounded-xl px-3 py-2.5 text-xs font-semibold text-slate-800 cursor-pointer">
+            <input v-model="form.recurring" type="checkbox" class="accent-emerald-600 w-4 h-4" />
+            <Repeat class="w-4 h-4 text-slate-500" />
+            Recurrente (se repite cada mes)
+          </label>
+          <div v-if="form.recurring">
+            <label for="tx-end" class="text-[11px] font-bold text-slate-400 uppercase tracking-wide">Fecha de fin</label>
+            <input id="tx-end" v-model="form.endDate" type="date" required :min="form.date" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-semibold text-slate-800 mt-1" />
+            <p class="text-[11px] text-slate-400 mt-1">Se creará uno al empezar cada mes, el mismo día que el de inicio; si el mes no tiene ese día, el último día del mes.</p>
+          </div>
+        </template>
 
         <button type="submit" class="w-full py-3.5 bg-slate-900 text-white rounded-2xl text-xs font-bold shadow-md hover:bg-slate-800 active:scale-[0.98] transition">
           Guardar

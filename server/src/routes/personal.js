@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { query } from '../db.js';
 import { badRequest } from '../errors.js';
-import { isUuid, parseMonth, parseTransaction, parseLimit, parseTag } from '../validate.js';
+import { isUuid, parseMonth, parseTransaction, parseLimit, parseTag, parseRecurringUpdate } from '../validate.js';
 import * as tags from '../services/tags.js';
 import { setTarget, clearTarget, parseTarget } from '../services/targets.js';
 import * as tx from '../services/transactions.js';
+import { ensureGenerated, updateRule } from '../services/recurring.js';
 import { personalSummary, personalHistory } from '../services/summary.js';
 
 export const personal = Router();
@@ -22,6 +23,10 @@ personal.put('/me', async (req, res) => {
   const { rows } = await query('UPDATE profiles SET display_name = $2 WHERE id = $1 RETURNING id, email, display_name AS "displayName"', [req.user.id, name]);
   res.json(rows[0]);
 });
+
+// Los movimientos recurrentes de cada mes se generan al empezar ese mes, antes de leer datos
+personal.get(['/transactions', '/summary', '/history', '/tag-summary'], ensureGenerated((req) => ({ userId: req.user.id })));
+personal.put('/recurring/:id', async (req, res) => res.json(await updateRule({ userId: req.user.id }, req.params.id, parseRecurringUpdate(req.body))));
 
 personal.get('/transactions', async (req, res) => res.json(await tx.listPersonal(req.user.id, parseMonth(req.query.month))));
 personal.post('/transactions', async (req, res) => res.status(201).json(await tx.createPersonal(req.user.id, parseTransaction(req.body))));

@@ -43,6 +43,7 @@ export const useFinanceStore = defineStore('finance', {
     filteredTransactions: (s) =>
       s.transactions.filter((t) => {
         if (s.filter === 'all') return true;
+        if (s.filter === 'recurring') return t.recurring;
         if (s.filter === 'income') return t.type === 'income';
         return t.type === 'expense' && t.category === s.filter;
       }),
@@ -127,7 +128,9 @@ export const useFinanceStore = defineStore('finance', {
 
     async saveTransaction(tx) {
       try {
-        await api.saveTransaction(this.scope, tx);
+        const { series, ...data } = tx;
+        await api.saveTransaction(this.scope, data);
+        if (series) await api.updateRecurring(this.scope, series.id, series.changes);
         await this.refresh();
         this.notify('Movimiento guardado');
         return true;

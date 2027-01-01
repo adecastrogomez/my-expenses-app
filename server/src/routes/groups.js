@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { query } from '../db.js';
 import { badRequest, notFound } from '../errors.js';
-import { isUuid, parseMonth, parseTransaction, parseAmount, parseDate, parseLimit, parseTag } from '../validate.js';
+import { isUuid, parseMonth, parseTransaction, parseAmount, parseDate, parseLimit, parseTag, parseRecurringUpdate } from '../validate.js';
 import * as tags from '../services/tags.js';
 import * as groups from '../services/groups.js';
 import * as tx from '../services/transactions.js';
+import { ensureGenerated, updateRule } from '../services/recurring.js';
 import { getBalances, listSettlements } from '../services/balances.js';
 import { groupSummary, groupHistory } from '../services/summary.js';
 
@@ -29,6 +30,9 @@ scoped.delete('/members/me', async (req, res) => {
   await groups.leave(req.params.groupId, req.user.id);
   res.status(204).end();
 });
+
+scoped.get(['/transactions', '/summary', '/history', '/balances', '/tag-summary'], ensureGenerated((req) => ({ groupId: req.params.groupId })));
+scoped.put('/recurring/:id', async (req, res) => res.json(await updateRule({ groupId: req.params.groupId }, req.params.id, parseRecurringUpdate(req.body))));
 
 scoped.get('/transactions', async (req, res) => res.json(await tx.listGroup(req.params.groupId, parseMonth(req.query.month))));
 scoped.post('/transactions', async (req, res) => {
