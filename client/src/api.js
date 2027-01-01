@@ -27,6 +27,7 @@ export const api = {
   listTransactions: (scope, month) => request('GET', `${prefix(scope)}/transactions?month=${month}`),
   saveTransaction: (scope, tx) =>
     tx.id ? request('PUT', `${prefix(scope)}/transactions/${tx.id}`, tx) : request('POST', `${prefix(scope)}/transactions`, tx),
+  updateRecurring: (scope, id, body) => request('PUT', `${prefix(scope)}/recurring/${id}`, body),
   deleteTransaction: (scope, id) => request('DELETE', `${prefix(scope)}/transactions/${id}`),
   summary: (scope, month) => request('GET', `${prefix(scope)}/summary?month=${month}`),
   history: (scope, limit = 6) => request('GET', `${prefix(scope)}/history?limit=${limit}`),

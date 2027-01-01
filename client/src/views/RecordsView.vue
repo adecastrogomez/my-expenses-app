@@ -12,6 +12,7 @@ const filters = [
   ['fixed', 'Fijos'],
   ['variable', 'Variables'],
   ['discretionary', 'Discrecionales'],
+  ['recurring', 'Recurrentes'],
 ];
 </script>
 

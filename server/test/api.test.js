@@ -3,6 +3,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { SignJWT } from 'jose';
 import { randomUUID } from 'node:crypto';
+import { addMonths, currentPeriod } from '../src/services/recurrence.js';
 
 const DB = process.env.TEST_DATABASE_URL;
 const SECRET = 'test-secret-test-secret-test-secret-123';
@@ -63,6 +64,80 @@ describe.skipIf(!DB)('API', () => {
   it('valida el cuerpo', async () => {
     expect((await call(alice, 'POST', '/transactions', { type: 'x' })).status).toBe(400);
     expect((await call(alice, 'GET', '/transactions?month=2026-13')).status).toBe(400);
+  });
+
+  describe('movimientos recurrentes', () => {
+    const cur = currentPeriod();
+    const month = (n) => addMonths(cur, n);
+    let ruleId;
+    const inMonth = async (n, user = alice) => (await call(user, 'GET', `/transactions?month=${month(n)}`)).body.filter((t) => t.concept === 'Gimnasio');
+
+    it('genera los meses transcurridos hasta hoy, no los futuros', async () => {
+      const res = await call(alice, 'POST', '/transactions', {
+        type: 'expense', category: 'fixed', amount: 30, concept: 'Gimnasio', date: `${month(-3)}-15`, recurring: true, endDate: `${month(2)}-20`,
+      });
+      expect(res.status).toBe(201);
+      for (const n of [-3, -2, -1, 0]) {
+        const [t] = await inMonth(n);
+        expect(t).toMatchObject({ amount: 30, recurring: true, date: `${month(n)}-15`, recurringEnd: `${month(2)}-20` });
+        ruleId = t.recurringId;
+      }
+      expect(await inMonth(1)).toHaveLength(0);
+      // llamar de nuevo no duplica
+      expect(await inMonth(0)).toHaveLength(1);
+    });
+
+    it('rechaza una fecha fin anterior al inicio', async () => {
+      const res = await call(alice, 'POST', '/transactions', { type: 'expense', category: 'fixed', amount: 5, concept: 'X', date: '2026-05-10', recurring: true, endDate: '2026-05-01' });
+      expect(res.status).toBe(400);
+    });
+
+    it('el importe nuevo no toca los meses pasados', async () => {
+      const res = await call(alice, 'PUT', `/recurring/${ruleId}`, { amount: 45 });
+      expect(res.status).toBe(200);
+      expect((await inMonth(-3))[0].amount).toBe(30);
+      expect((await inMonth(-1))[0].amount).toBe(30);
+    });
+
+    it('acortar y alargar la fecha fin', async () => {
+      await call(alice, 'PUT', `/recurring/${ruleId}`, { endDate: `${month(-1)}-20` });
+      expect((await inMonth(-1))).toHaveLength(1);
+      expect((await call(alice, 'PUT', `/recurring/${ruleId}`, { endDate: `${month(-5)}-01` })).status).toBe(400);
+      await call(alice, 'PUT', `/recurring/${ruleId}`, { endDate: `${month(3)}-20` });
+      const now = await inMonth(0);
+      expect(now).toHaveLength(1);
+      expect(now[0].amount).toBe(45); // el mes recién generado usa el importe nuevo
+      expect((await inMonth(0))).toHaveLength(1);
+    });
+
+    it('otro usuario no puede modificar la serie', async () => {
+      expect((await call(bob, 'PUT', `/recurring/${ruleId}`, { amount: 1 })).status).toBe(404);
+      expect(await inMonth(0, bob)).toHaveLength(0);
+    });
+
+    it('el resumen del mes incluye lo generado', async () => {
+      const s = (await call(alice, 'GET', `/summary?month=${month(0)}`)).body;
+      expect(s.expense).toBeGreaterThanOrEqual(30);
+    });
+  });
+
+  describe('recurrentes en grupo', () => {
+    const cur = currentPeriod();
+    it('genera con reparto y recalcula el reparto al cambiar el importe a futuro', async () => {
+      const g = (await call(alice, 'POST', '/groups', { name: 'Recurrentes' })).body;
+      await call(bob, 'POST', '/groups/join', { code: g.inviteCode });
+      const res = await call(alice, 'POST', `/groups/${g.id}/transactions`, {
+        type: 'expense', category: 'fixed', amount: 100, concept: 'Internet', date: `${addMonths(cur, -1)}-10`, recurring: true, endDate: `${addMonths(cur, 1)}-10`,
+      });
+      expect(res.status).toBe(201);
+      const list = (await call(alice, 'GET', `/groups/${g.id}/transactions?month=${addMonths(cur, -1)}`)).body;
+      expect(list).toHaveLength(1);
+      expect(list[0].splits.map((x) => x.amount)).toEqual([50, 50]);
+      const now = (await call(alice, 'GET', `/groups/${g.id}/transactions?month=${cur}`)).body;
+      expect(now).toHaveLength(1);
+      expect((await call(alice, 'PUT', `/groups/${g.id}/recurring/${now[0].recurringId}`, { amount: 60 })).status).toBe(200);
+      expect((await call(bob, 'GET', `/groups/${g.id}/balances`)).status).toBe(200);
+    });
   });
 
   describe('grupos y balances', () => {
