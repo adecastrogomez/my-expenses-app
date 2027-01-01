@@ -3,15 +3,17 @@ import { badRequest, notFound } from '../errors.js';
 import { toCents, fromCents, resolveSplit } from './money.js';
 import { getMembers } from './groups.js';
 import { assertInScope } from './tags.js';
+import { createRule } from './recurring.js';
 
 const rangeOn = (col) => `${col} >= ($2 || '-01')::date AND ${col} < (($2 || '-01')::date + interval '1 month')`;
-const COLS = `id, type, category, amount, concept, to_char(date, 'YYYY-MM-DD') AS date, paid_by AS "paidBy", tag_id AS "tagId"`;
+const RECURRING_END = `(SELECT to_char(r.end_date, 'YYYY-MM-DD') FROM recurring_rules r WHERE r.id = transactions.recurring_id) AS "recurringEnd"`;
+const COLS = `id, type, category, amount, concept, to_char(date, 'YYYY-MM-DD') AS date, paid_by AS "paidBy", tag_id AS "tagId", (recurring_id IS NOT NULL) AS recurring`;
 
 /* ---------- Personales ---------- */
 
 export async function listPersonal(userId, month) {
   const { rows } = await query(
-    `SELECT ${COLS} FROM transactions WHERE paid_by = $1 AND group_id IS NULL AND ${rangeOn('date')} ORDER BY date DESC, created_at DESC`,
+    `SELECT ${COLS}, recurring_id AS "recurringId", ${RECURRING_END} FROM transactions WHERE paid_by = $1 AND group_id IS NULL AND ${rangeOn('date')} ORDER BY date DESC, created_at DESC`,
     [userId, month],
   );
   return rows;
@@ -19,6 +21,10 @@ export async function listPersonal(userId, month) {
 
 export async function createPersonal(userId, d) {
   await assertInScope({ userId }, d.tagId);
+  if (d.endDate) {
+    const id = await withTransaction((c) => createRule(c, { ...d, ownerId: userId, paidBy: userId }));
+    return { id, recurring: true };
+  }
   const { rows } = await query(
     `INSERT INTO transactions (paid_by, type, category, amount, concept, date, tag_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING ${COLS}`,
     [userId, d.type, d.category, d.amount, d.concept, d.date, d.tagId],
@@ -46,7 +52,8 @@ export async function removePersonal(userId, id) {
 
 export async function listGroup(groupId, month) {
   const { rows } = await query(
-    `SELECT t.id, t.category, t.amount, t.concept, to_char(t.date, 'YYYY-MM-DD') AS date, t.paid_by AS "paidBy", t.tag_id AS "tagId",
+    `SELECT t.id, t.category, t.amount, t.concept, to_char(t.date, 'YYYY-MM-DD') AS date, t.paid_by AS "paidBy", t.tag_id AS "tagId", (t.recurring_id IS NOT NULL) AS recurring, t.recurring_id AS "recurringId",
+            (SELECT to_char(r.end_date, 'YYYY-MM-DD') FROM recurring_rules r WHERE r.id = t.recurring_id) AS "recurringEnd",
             'expense' AS type, p.display_name AS "paidByName",
             (SELECT json_agg(json_build_object('userId', s.user_id, 'amount', s.amount) ORDER BY s.user_id)
                FROM transaction_splits s WHERE s.transaction_id = t.id) AS splits
@@ -76,6 +83,10 @@ async function prepare(groupId, userId, d, body) {
 export async function createGroup(groupId, userId, d, body) {
   const { paidBy, shares } = await prepare(groupId, userId, d, body);
   await assertInScope({ groupId }, d.tagId);
+  if (d.endDate) {
+    const id = await withTransaction((c) => createRule(c, { ...d, groupId, ownerId: userId, paidBy, split: body.split ?? null }));
+    return { id, recurring: true };
+  }
   return withTransaction(async (c) => {
     const { rows } = await c.query(
       `INSERT INTO transactions (group_id, paid_by, type, category, amount, concept, date, tag_id) VALUES ($1,$2,'expense',$3,$4,$5,$6,$7) RETURNING id`,

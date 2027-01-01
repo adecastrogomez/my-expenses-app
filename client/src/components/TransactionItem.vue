@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue';
-import { Home, ShoppingCart, Coffee, TrendingUp, Trash2 } from '@lucide/vue';
+import { Home, ShoppingCart, Coffee, TrendingUp, Trash2, Repeat } from '@lucide/vue';
 import { useFinanceStore } from '../stores/finance.js';
 import { formatCurrency } from '../utils/format.js';
 
@@ -90,6 +90,7 @@ const isIncome = computed(() => props.tx.type === 'income');
           <h4 class="text-xs font-bold text-slate-900 leading-tight truncate">{{ tx.concept }}</h4>
           <div class="flex items-center gap-2 mt-0.5 text-[10px] text-slate-400">
             <span>{{ tx.date }}</span>
+            <Repeat v-if="tx.recurring" class="w-3 h-3 text-emerald-500" aria-label="Recurrente" />
             <span>•</span>
             <template v-if="store.isGroup">
               <span class="font-semibold text-slate-600">Pagó {{ tx.paidByName }}</span>

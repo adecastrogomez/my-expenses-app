@@ -41,7 +41,15 @@ export function parseTransaction(body = {}, { group = false } = {}) {
   const tagId = type === 'expense' && body.tagId ? body.tagId : null;
   if (tagId && !isUuid(tagId)) throw badRequest('tagId inválido');
 
-  return { type, category, concept: concept.slice(0, 120), amount: parseAmount(body.amount), date: parseDate(body.date), tagId };
+  const date = parseDate(body.date);
+  // Recurrente: se repite cada mes desde `date` hasta `endDate` (ambos incluidos)
+  let endDate = null;
+  if (body.recurring) {
+    endDate = parseDate(body.endDate, 'endDate');
+    if (endDate < date) throw badRequest('endDate no puede ser anterior a date');
+  }
+
+  return { type, category, concept: concept.slice(0, 120), amount: parseAmount(body.amount), date, endDate, tagId };
 }
 
 /** Normaliza una etiqueta: nombre (máx. 30) y color hexadecimal. */
@@ -51,4 +59,14 @@ export function parseTag(body = {}) {
   const color = body.color ?? '#64748b';
   if (!/^#[0-9a-f]{6}$/i.test(color)) throw badRequest('color debe ser hexadecimal (#rrggbb)');
   return { name, color };
+}
+
+/** Cambios de una serie recurrente: fecha fin y/o importe (y reparto en grupos). */
+export function parseRecurringUpdate(body = {}) {
+  const out = {};
+  if (body.endDate !== undefined) out.endDate = parseDate(body.endDate, 'endDate');
+  if (body.amount !== undefined) out.amount = parseAmount(body.amount);
+  if (body.split !== undefined) out.split = body.split;
+  if (!Object.keys(out).length) throw badRequest('Nada que modificar');
+  return out;
 }
